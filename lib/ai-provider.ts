@@ -1,5 +1,7 @@
 import {generatePreferredResponse} from '../agent/capabilities/chatgpt-plan/preferred-generation.ts';
 
+import { assertCurrentExternalAiConsent, ExternalAiConsentError } from './external-ai-consent.ts';
+
 export interface AiCompletionParams {
   systemPrompt: string;
   userPrompt: string;
@@ -38,6 +40,7 @@ export async function generateAiJsonResponse(
       return {...result,parsed:result.parsed};
     } catch(error) {
       params.signal?.throwIfAborted();
+      if (error instanceof ExternalAiConsentError) throw error;
       return null;
     }
   }
@@ -79,6 +82,7 @@ export async function generateAiJsonResponse(
           }
           userParts.push({ text: params.userPrompt });
 
+          await assertCurrentExternalAiConsent(params.signal);
           const res = await fetch(url, {
             method: 'POST',
             headers: {
@@ -112,8 +116,7 @@ export async function generateAiJsonResponse(
               return { parsed, provider: 'gemini' };
             }
           } else {
-            const errText = await res.text();
-            console.warn(`[harbor-agent] ⚠️ Error HTTP de Gemini API con modelo ${modelName} (status ${res.status}): ${errText}`);
+            console.warn(`[harbor-agent] Error HTTP de Gemini API con modelo ${modelName} (status ${res.status})`);
             if (res.status === 404) {
               console.log(`[harbor-agent] 🔄 Modelo ${modelName} no encontrado, probando siguiente modelo...`);
               break;
@@ -127,8 +130,8 @@ export async function generateAiJsonResponse(
             break;
           }
         } catch (geminiErr: any) {
-          if (params.signal?.aborted) throw geminiErr;
-          console.warn(`[harbor-agent] ⚠️ Excepción de conexión con Gemini (${modelName}):`, geminiErr?.message || geminiErr);
+          if (params.signal?.aborted || geminiErr instanceof ExternalAiConsentError) throw geminiErr;
+          console.warn(`[harbor-agent] Error de conexión con Gemini (${modelName})`);
           if (retriesLeft > 0) {
             retriesLeft--;
             await new Promise((r) => setTimeout(r, backoffDelay));
@@ -161,6 +164,7 @@ export async function generateAiJsonResponse(
         ];
       }
 
+      await assertCurrentExternalAiConsent(params.signal);
       const res = await fetch('https://api.openai.com/v1/chat/completions', {
         method: 'POST',
         headers: {
@@ -188,12 +192,11 @@ export async function generateAiJsonResponse(
           return { parsed, provider: 'openai' };
         }
       } else {
-        const errResText = await res.text();
-        console.warn(`[harbor-agent] ⚠️ Error HTTP de OpenAI API (status ${res.status}): ${errResText}`);
+        console.warn(`[harbor-agent] Error HTTP de OpenAI API (status ${res.status})`);
       }
     } catch (openaiErr: any) {
-      if (params.signal?.aborted) throw openaiErr;
-      console.warn('[harbor-agent] ⚠️ Excepción al conectar con OpenAI API:', openaiErr?.message || openaiErr);
+      if (params.signal?.aborted || openaiErr instanceof ExternalAiConsentError) throw openaiErr;
+      console.warn('[harbor-agent] Error de conexión con OpenAI');
     }
   }
 

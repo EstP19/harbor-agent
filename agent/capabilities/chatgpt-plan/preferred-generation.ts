@@ -1,4 +1,5 @@
 import {chatGptGenerationSettings} from './generation-settings.ts';
+import { assertCurrentExternalAiConsent, ExternalAiConsentError } from '../../../lib/external-ai-consent.ts';
 import {generateResponse,PlanError,type ResponseGeneration} from './openai.ts';
 import {session} from './runtime.ts';
 
@@ -32,6 +33,7 @@ export function createPreferredGeneration(dependencies:{
       ...(input.json?{instructions:[input.instructions,'Return only a valid JSON object.'].filter(Boolean).join('\n\n')}:{})};
     async function attempt(token:string,billingSource:GenerationResult['billingSource']):Promise<GenerationResult> {
       input.signal?.throwIfAborted();
+      await assertCurrentExternalAiConsent(input.signal);
       const text=await request(token,params);
       input.signal?.throwIfAborted();
       let parsed:Record<string,unknown>|undefined;
@@ -47,6 +49,7 @@ export function createPreferredGeneration(dependencies:{
     }
     function recover(error:unknown) {
       input.signal?.throwIfAborted();
+      if (error instanceof ExternalAiConsentError) throw error;
       // Never spend a second credential after refusal, caller cancellation, or an ownership/configuration failure.
       if(error instanceof PlanError&&['CHATGPT_FORBIDDEN','CHATGPT_ALREADY_LINKED','CHATGPT_CONFIG_INVALID','CHATGPT_REFUSED'].includes(error.message))throw error;
       return error instanceof PlanError?error.message:'CHATGPT_UNAVAILABLE';
